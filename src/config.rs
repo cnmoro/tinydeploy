@@ -2,6 +2,7 @@
 
 use crate::adaptive::{self, History, Interval};
 use crate::cron::Cron;
+use crate::sys;
 use crate::util::{self, Context, Result};
 use serde::{Deserialize, Deserializer, Serialize, Serializer};
 use std::collections::BTreeMap;
@@ -626,7 +627,7 @@ pub fn load_server(path: &Path) -> Result<ServerConfig> {
         .parent()
         .filter(|p| !p.as_os_str().is_empty())
         .unwrap_or(Path::new("."));
-    let base = fs::canonicalize(base).context("resolving configuration directory")?;
+    let base = sys::canonicalize(base).context("resolving configuration directory")?;
     server.data_dir = base.join(&server.data_dir);
     server.jobs_dir = base.join(&server.jobs_dir);
     for name in &server.notify {

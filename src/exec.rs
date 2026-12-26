@@ -492,7 +492,7 @@ impl Runner<'_> {
             ("BUILD_URL", a.url.clone()),
             ("GIT_COMMIT", sha.to_string()),
             ("GIT_BRANCH", a.job.branch.clone()),
-            ("WORKSPACE", workspace.display().to_string()),
+            ("WORKSPACE", sys::script_path(workspace)),
         ];
         self.env = standard
             .into_iter()
@@ -605,7 +605,7 @@ impl Runner<'_> {
             .next()
             .ok_or_else(|| "empty interpreter line".to_string())?;
         let mut cmd = self.command(program, &cwd, extra);
-        cmd.args(words).arg(&script);
+        cmd.args(words).arg(sys::script_path(&script));
         let result = self.stream(&mut cmd, step.timeout.map(|d| d.0));
         let _ = fs::remove_dir_all(dir);
         result

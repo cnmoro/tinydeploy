@@ -28,6 +28,15 @@ mod imp {
         unsafe { libc::umask(0o077) };
     }
 
+    pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+        fs::canonicalize(path)
+    }
+
+    /// A path written the way scripts expect it.
+    pub fn script_path(path: &Path) -> String {
+        path.display().to_string()
+    }
+
     pub fn path_from_bytes(bytes: &[u8]) -> PathBuf {
         PathBuf::from(OsStr::from_bytes(bytes))
     }
@@ -136,6 +145,25 @@ mod imp {
     }
 
     pub fn private_umask() {}
+
+    /// Like `fs::canonicalize`, without the `\\?\` prefix that Git, bash and
+    /// tar do not understand.
+    pub fn canonicalize(path: &Path) -> io::Result<PathBuf> {
+        let full = fs::canonicalize(path)?;
+        let text = full.to_string_lossy();
+        Ok(match text.strip_prefix(r"\\?\") {
+            Some(rest) => match rest.strip_prefix(r"UNC\") {
+                Some(share) => PathBuf::from(format!(r"\\{share}")),
+                None => PathBuf::from(rest),
+            },
+            None => full,
+        })
+    }
+
+    /// Forward slashes survive every shell, and Windows accepts them.
+    pub fn script_path(path: &Path) -> String {
+        path.display().to_string().replace('\\', "/")
+    }
 
     /// Git always writes paths as UTF-8 on Windows.
     pub fn path_from_bytes(bytes: &[u8]) -> PathBuf {

@@ -417,13 +417,7 @@ pub fn backup(args: &Args) -> Result<()> {
     let target = args.need(1, "archive name, e.g. backup.tar.gz")?;
     let path = args.config_path();
     let server = config::load_server(&path)?;
-    // Windows' canonical form (`\\?\C:\...`) is not understood by tar.
-    let full = if cfg!(windows) {
-        std::path::absolute(&path)
-    } else {
-        std::fs::canonicalize(&path)
-    }
-    .context("configuration path")?;
+    let full = sys::canonicalize(&path).context("configuration path")?;
     let mut cmd = std::process::Command::new("tar");
     cmd.arg("czf").arg(target).arg("--exclude=*.lock");
     // Checkouts and temporary files are rebuilt by the agent when needed.

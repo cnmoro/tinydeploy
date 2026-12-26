@@ -73,7 +73,7 @@ fn run_agent(args: &cli::Args) -> Result<()> {
     }
     let data = args.option("data").unwrap_or("agent-data");
     std::fs::create_dir_all(data).context(data)?;
-    let data = std::fs::canonicalize(data).context(data)?;
+    let data = sys::canonicalize(data.as_ref()).context(data)?;
     println!(
         "tinydeploy agent {} connecting to {server}",
         env!("CARGO_PKG_VERSION")
