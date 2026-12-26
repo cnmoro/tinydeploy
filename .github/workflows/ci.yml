@@ -62,7 +62,7 @@ jobs:
         run: |
           sudo apt-get update && sudo apt-get install -y qemu-user
           pip install --break-system-packages cargo-zigbuild==0.24.1 ziglang==0.17.1
-          python3 -m cargo_zigbuild zigbuild --release --locked --target ${{ matrix.target }}
+          "$HOME/.local/bin/cargo-zigbuild" zigbuild --release --locked --target ${{ matrix.target }}
 
       - name: Build (native)
         if: runner.os != 'Linux'
