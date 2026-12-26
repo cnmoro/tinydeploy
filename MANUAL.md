@@ -127,7 +127,7 @@ triggers:
   webhook: true
   poll: 30m                    # or false
   adaptive: true               # check quiet repositories less often
-  poll_max: 4h
+  poll_max: 24h
   cron: "0 3 * * *"            # optional, UTC
   merge_requests: false
 
@@ -222,7 +222,7 @@ A job needs at least one step in `test` or `steps`, or a `pipeline_file`.
 | `webhook` | `true` | react to push events from a configured provider |
 | `poll` | `defaults.poll` (5m) | interval such as `30m`; `false` turns polling off; minimum 10s |
 | `adaptive` | `defaults.adaptive_poll` (`true`) | see [section 8](#8-triggers-webhooks-and-adaptive-polling) |
-| `poll_max` | `defaults.poll_max` (4h) | upper limit for adaptive polling |
+| `poll_max` | `defaults.poll_max` (24h) | upper limit for adaptive polling |
 | `cron` | none | five fields, UTC: minute hour day month weekday |
 | `merge_requests` | `false` | run only `test` for merge/pull requests targeting `branch` |
 
@@ -456,7 +456,7 @@ projects:
 defaults:
   poll: 5m
   adaptive_poll: true
-  poll_max: 4h
+  poll_max: 24h
   timeout: 1h
   keep_runs: 30
 
@@ -529,7 +529,13 @@ The configured interval is a floor: a repository is never checked **more** often
 |---|---|
 | updated in the last 24 hours | configured |
 | observed for less than 7 days | configured |
-| otherwise | configured × ⌊days observed (up to 28) ÷ days with updates⌋, at most `poll_max` |
+| otherwise | configured × factor, at most `poll_max` |
+
+The factor is the larger of:
+
+- ⌊days observed (up to 28) ÷ days with updates⌋, the usual rhythm;
+- the whole weeks without any update, in days (7, 14, 21, ...), so that a long
+  silence spaces the checks further while a few quiet days change nothing.
 
 With `poll: 30m`:
 
@@ -538,7 +544,13 @@ With `poll: 30m`:
 | daily or on weekdays | 30m |
 | every other day | 1h |
 | weekly | 3h30m |
-| monthly or less | 4h (the `poll_max` default) |
+| monthly | about 14h |
+| nothing for 2 weeks | at least 7h |
+| nothing for 7 weeks or more | 24h (the `poll_max` default) |
+
+Without a webhook, the first commit after a quiet period can therefore wait up to
+`poll_max` to be noticed. Once noticed, the job is back at the configured
+interval for 24 hours. Lower `poll_max` where that delay is not acceptable.
 
 It learns from updates seen by polling and webhooks, and, after the first run,
 from the commit dates of the branch. The interval in use and the reason are shown

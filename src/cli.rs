@@ -181,7 +181,7 @@ local_agent:          # run jobs on this machine
 defaults:
   poll: 5m
   adaptive_poll: true # check quiet repositories less often, never more often than 'poll'
-  poll_max: 4h
+  poll_max: 24h
   timeout: 1h
   keep_runs: 30
 "#;

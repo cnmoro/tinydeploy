@@ -211,17 +211,20 @@ it by hand instead, point the repository's webhook at
 
 Polling stays useful as a safety net, but checking a repository that changes once
 a month every 30 minutes is waste. The configured interval is a floor; a
-repository that is quiet is checked less often, up to `poll_max` (4h):
+repository that is quiet is checked less often, up to `poll_max` (24h):
 
 | Updates (with `poll: 30m`) | Checked every |
 |---|---|
 | daily or on weekdays | 30m |
 | weekly | 3h30m |
-| monthly | 4h |
+| monthly | about 14h |
+| none for 7 weeks or more | 24h |
 
 The rule is *configured interval × average days between updates over the last
-four weeks*, and any update in the last 24 hours brings it back to the configured
-value. The current interval and the reason are always visible:
+four weeks*; a silence of one or more whole weeks raises the factor to that number
+of days. Any update in the last 24 hours brings it back to the configured value.
+Without a webhook, the first commit after a quiet period can wait up to
+`poll_max` to be noticed. The current interval and the reason are always visible:
 
 ```
 Checked every 3h30m (configured 30m; updates on 4 of the last 28 days).

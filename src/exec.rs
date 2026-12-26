@@ -460,6 +460,12 @@ impl Runner<'_> {
                 } else {
                     recent.iter().copied().min().unwrap_or(0)
                 };
+                // A quiet repository still tells when it was last touched.
+                if recent.is_empty()
+                    && let Ok(t) = git::text(workspace, &["log", "-1", "--format=%ct", sha, "--"])
+                {
+                    recent.extend(t.parse::<u64>().ok());
+                }
             }
         }
         self.log

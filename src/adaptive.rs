@@ -5,11 +5,13 @@
 //!
 //! * changed in the last 24 hours, or observed for less than 7 days:
 //!   use the configured interval;
-//! * otherwise: configured interval × average days between updates over the
-//!   last 28 days (rounded down), never above `poll_max`.
+//! * otherwise: configured interval × a factor, never above `poll_max`. The
+//!   factor is the larger of the average days between updates over the last 28
+//!   days and the whole weeks without any update, counted in days (7, 14, ...).
 //!
-//! With a 30 minute interval, a repository updated daily stays at 30 minutes and
-//! one updated weekly moves to 3h30m.
+//! With a 30 minute interval, a repository updated daily stays at 30 minutes, one
+//! updated weekly moves to 3h30m, and one untouched for seven weeks is checked
+//! once a day (the default `poll_max`).
 
 use std::collections::BTreeSet;
 
@@ -54,6 +56,9 @@ impl History {
         for &when in commits {
             if when >= now.saturating_sub(WINDOW_DAYS * DAY) {
                 self.record(when, now);
+            } else {
+                // Too old to count as activity, but it tells how long it has been quiet.
+                self.last_change = self.last_change.max(when);
             }
         }
     }
@@ -90,12 +95,26 @@ pub fn interval(history: &History, base: u64, max: u64, enabled: bool, now: u64)
     let window = observed.min(WINDOW_DAYS);
     let oldest = now / DAY - window;
     let active = history.days.iter().filter(|d| **d > oldest).count() as u64;
-    let factor = window / active.max(1);
-    let seconds = base.saturating_mul(factor).min(max.max(base)).max(base);
-    Interval {
-        seconds,
-        reason: format!("updates on {active} of the last {window} days"),
-    }
+    let rhythm = window / active.max(1);
+    // A long silence spaces the checks further, one step per whole week, so a
+    // weekend or a few quiet days change nothing.
+    let last = if history.last_change != 0 {
+        history.last_change
+    } else {
+        history.since
+    };
+    let quiet = now.saturating_sub(last) / DAY;
+    let silence = quiet / 7 * 7;
+    let seconds = base
+        .saturating_mul(rhythm.max(silence))
+        .min(max.max(base))
+        .max(base);
+    let reason = if silence > rhythm {
+        format!("no updates for {quiet} days")
+    } else {
+        format!("updates on {active} of the last {window} days")
+    };
+    Interval { seconds, reason }
 }
 
 #[cfg(test)]
@@ -132,6 +151,27 @@ mod tests {
         assert_eq!(seconds(&every(7)), 7 * BASE, "weekly");
         assert_eq!(seconds(&every(2)), 2 * BASE);
         assert_eq!(seconds(&every(40)), MAX, "almost never: capped");
+    }
+
+    #[test]
+    fn long_silence_spaces_the_checks_further() {
+        let day = 24 * 3600;
+        // Daily updates that stopped `quiet` days ago.
+        let stopped = |quiet: u64| {
+            let mut h = History::default();
+            let commits: Vec<u64> = (quiet..quiet + 28).map(|a| NOW - a * DAY).collect();
+            h.learn(&commits, NOW - (quiet + 28) * DAY, NOW);
+            interval(&h, BASE, day, true, NOW)
+        };
+        assert_eq!(stopped(3).seconds, BASE, "a long weekend changes nothing");
+        assert_eq!(stopped(8).seconds, 7 * BASE);
+        assert_eq!(stopped(8).reason, "no updates for 8 days");
+        assert_eq!(stopped(22).seconds, 21 * BASE);
+        assert_eq!(stopped(49).seconds, day);
+        // Learned from the repository: only the date of an old commit is known.
+        let mut h = History::default();
+        h.learn(&[NOW - 180 * DAY], NOW - 28 * DAY, NOW);
+        assert_eq!(interval(&h, BASE, day, true, NOW).seconds, day);
     }
 
     #[test]

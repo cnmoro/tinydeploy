@@ -278,7 +278,7 @@ impl Default for Defaults {
         Defaults {
             poll: Dur(300),
             adaptive_poll: true,
-            poll_max: Dur(4 * 3600),
+            poll_max: Dur(24 * 3600),
             timeout: Dur(3600),
             keep_runs: 30,
         }
