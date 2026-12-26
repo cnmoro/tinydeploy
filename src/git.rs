@@ -36,10 +36,10 @@ fn command(dir: Option<&Path>, credential: Option<&Credential>) -> Command {
         cmd.env("TINYDEPLOY_GIT_USER", &c.username)
             .env("TINYDEPLOY_GIT_PASS", &c.password);
     }
-    cmd.env("GIT_CONFIG_COUNT", config.len().to_string());
-    for (i, (key, value)) in config.iter().enumerate() {
-        cmd.env(format!("GIT_CONFIG_KEY_{i}"), key)
-            .env(format!("GIT_CONFIG_VALUE_{i}"), value);
+    // `-c` rather than GIT_CONFIG_COUNT, which Git before 2.31 ignores. The
+    // password is not an argument: the helper reads it from the environment.
+    for (key, value) in &config {
+        cmd.arg("-c").arg(format!("{key}={value}"));
     }
     cmd.env("GIT_TERMINAL_PROMPT", "0")
         .env_remove("GIT_DIR")
