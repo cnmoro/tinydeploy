@@ -70,9 +70,10 @@ and its result is delivered when the controller returns.
 
 Requirements on every machine that runs jobs: Linux, `git`, `bash` and, for
 container deployments, Docker with the Compose plugin. The controller needs `git`
-for polling.
+for polling. HTTPS uses the certificates of the system (`ca-certificates`).
 
-Download a release binary, or build it:
+Binaries for x86_64 and arm64 are attached to the releases of this repository
+(published when a `v*` tag is pushed), or build one:
 
 ```sh
 # dynamically linked, for this machine
