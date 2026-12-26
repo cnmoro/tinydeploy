@@ -12,6 +12,7 @@ mod junit;
 mod model;
 mod server;
 mod store;
+mod sys;
 mod util;
 mod vault;
 

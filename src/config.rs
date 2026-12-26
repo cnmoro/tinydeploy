@@ -579,7 +579,7 @@ impl Job {
             err(e);
         }
         if let Some(d) = &self.deploy
-            && !d.dir.is_absolute()
+            && !absolute_anywhere(&d.dir)
         {
             err("'deploy.dir' must be an absolute path".into());
         }
@@ -726,6 +726,15 @@ pub fn load(path: &Path) -> Result<Config> {
     })
 }
 
+/// The agent that deploys may run another system than the controller, so both
+/// `/srv/app` and `C:\\apps\\app` are accepted.
+fn absolute_anywhere(path: &Path) -> bool {
+    let text = path.to_string_lossy();
+    text.starts_with('/')
+        || text.starts_with("\\\\")
+        || matches!(text.as_bytes(), [drive, b':', b'/' | b'\\', ..] if drive.is_ascii_alphabetic())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -770,5 +779,20 @@ mod tests {
             "a/b/c"
         );
         assert!(p.repo_path("https://other.com/a/b").is_none());
+    }
+
+    #[test]
+    fn deploy_directories_of_every_system_are_absolute() {
+        for path in [
+            "/srv/app",
+            "C:\\apps\\app",
+            "d:/apps",
+            "\\\\host\\share\\app",
+        ] {
+            assert!(absolute_anywhere(Path::new(path)), "{path}");
+        }
+        for path in ["app", "./app", "C:app", ""] {
+            assert!(!absolute_anywhere(Path::new(path)), "{path}");
+        }
     }
 }

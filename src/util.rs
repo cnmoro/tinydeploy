@@ -1,9 +1,9 @@
 //! Small helpers shared by every part of the program.
 
+use crate::sys;
 use std::collections::HashMap;
 use std::fs;
 use std::io::{self, Read, Write};
-use std::os::unix::fs::{OpenOptionsExt, PermissionsExt};
 use std::path::Path;
 use std::process::{Command, Output, Stdio};
 use std::time::{Duration, Instant, SystemTime, UNIX_EPOCH};
@@ -150,20 +150,39 @@ pub fn write_atomic(path: &Path, data: &[u8], mode: u32) -> Result<()> {
     }
     let tmp = path.with_extension(format!("tmp-{}", hex(&random_bytes::<4>())));
     let result = (|| -> io::Result<()> {
-        let mut f = fs::OpenOptions::new()
-            .write(true)
-            .create_new(true)
-            .mode(mode)
-            .open(&tmp)?;
+        let mut options = fs::OpenOptions::new();
+        options.write(true).create_new(true);
+        sys::create_mode(&mut options, mode);
+        let mut f = options.open(&tmp)?;
         f.write_all(data)?;
         f.sync_all()?;
-        fs::set_permissions(&tmp, fs::Permissions::from_mode(mode))?;
-        fs::rename(&tmp, path)
+        drop(f);
+        sys::set_mode(&tmp, mode)?;
+        replace(&tmp, path)
     })();
     if result.is_err() {
         let _ = fs::remove_file(&tmp);
     }
     result.context(format!("writing {}", path.display()))
+}
+
+/// Windows refuses to replace a file that a virus scanner or another program
+/// holds open for a moment, so try again briefly.
+fn replace(from: &Path, to: &Path) -> io::Result<()> {
+    let mut attempts = 0;
+    loop {
+        match fs::rename(from, to) {
+            Err(e)
+                if cfg!(windows)
+                    && attempts < 50
+                    && e.kind() == io::ErrorKind::PermissionDenied =>
+            {
+                attempts += 1;
+                std::thread::sleep(Duration::from_millis(20));
+            }
+            result => return result,
+        }
+    }
 }
 
 pub fn read_json<T: serde::de::DeserializeOwned + Default>(path: &Path) -> Result<T> {
@@ -179,52 +198,31 @@ pub fn write_json<T: serde::Serialize>(path: &Path, value: &T) -> Result<()> {
     write_atomic(path, &data, 0o600)
 }
 
-/// Exclusive advisory lock held until the returned value is dropped.
-pub struct FileLock(fs::File);
+/// Exclusive lock held until the returned value is dropped.
+pub struct FileLock(#[allow(dead_code)] fs::File);
 
 impl FileLock {
     pub fn acquire(path: &Path) -> Result<FileLock> {
-        use std::os::fd::AsRawFd;
         if let Some(parent) = path.parent() {
             fs::create_dir_all(parent).context("creating lock directory")?;
         }
-        let file = fs::OpenOptions::new()
-            .create(true)
-            .truncate(false)
-            .write(true)
-            .mode(0o600)
+        let mut options = fs::OpenOptions::new();
+        options.create(true).truncate(false).write(true);
+        sys::create_mode(&mut options, 0o600);
+        let file = options
             .open(path)
             .context(format!("opening {}", path.display()))?;
-        // SAFETY: the descriptor is owned by `file` and stays open during the call.
-        if unsafe { libc::flock(file.as_raw_fd(), libc::LOCK_EX) } != 0 {
-            return Err(format!(
-                "locking {}: {}",
-                path.display(),
-                io::Error::last_os_error()
-            ));
-        }
+        file.lock().context(format!("locking {}", path.display()))?;
         Ok(FileLock(file))
     }
 }
 
-impl Drop for FileLock {
-    fn drop(&mut self) {
-        use std::os::fd::AsRawFd;
-        // SAFETY: same descriptor as in `acquire`.
-        unsafe { libc::flock(self.0.as_raw_fd(), libc::LOCK_UN) };
-    }
-}
-
-/// Runs a command, killing its whole process group after `timeout`.
+/// Runs a command, killing it and everything it started after `timeout`.
 pub fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Output> {
-    use std::os::unix::process::CommandExt;
-    let mut child = cmd
-        .stdin(Stdio::null())
+    cmd.stdin(Stdio::null())
         .stdout(Stdio::piped())
-        .stderr(Stdio::piped())
-        .process_group(0)
-        .spawn()
-        .context("starting command")?;
+        .stderr(Stdio::piped());
+    let (mut child, tree) = sys::Tree::spawn(cmd).context("starting command")?;
     let mut out = child.stdout.take().expect("piped");
     let mut err = child.stderr.take().expect("piped");
     let out = std::thread::spawn(move || {
@@ -242,7 +240,7 @@ pub fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Output> 
         match child.try_wait().context("waiting for command")? {
             Some(status) => break status,
             None if start.elapsed() > timeout => {
-                kill_group(child.id(), libc::SIGKILL);
+                tree.kill();
                 let _ = child.wait();
                 return Err(format!(
                     "command timed out after {}",
@@ -257,11 +255,6 @@ pub fn run_with_timeout(cmd: &mut Command, timeout: Duration) -> Result<Output> 
         stdout: out.join().unwrap_or_default(),
         stderr: err.join().unwrap_or_default(),
     })
-}
-
-pub fn kill_group(pid: u32, signal: i32) {
-    // SAFETY: kill has no memory effects; a negative pid addresses the process group.
-    unsafe { libc::kill(-(pid as i32), signal) };
 }
 
 /// Turns any text into a name usable in URLs and file paths.
@@ -342,9 +335,10 @@ pub fn normalize_repo(url: &str) -> String {
             format!("{}/{path}", host.to_lowercase())
         };
     }
-    // scp-like syntax: user@host:path
+    // scp-like syntax: user@host:path (one letter is a Windows drive)
     if let Some((left, path)) = s.split_once(':')
         && !left.contains('/')
+        && left.len() > 1
     {
         let host = left.rsplit('@').next().unwrap_or(left);
         return format!("{}/{}", host.to_lowercase(), path.trim_start_matches('/'));
@@ -463,21 +457,6 @@ pub fn truncate(text: &str, max: usize) -> &str {
         end -= 1;
     }
     &text[..end]
-}
-
-/// Percentage of the filesystem holding `path` that is in use.
-pub fn disk_percent(path: &Path) -> Option<u8> {
-    use std::os::unix::ffi::OsStrExt;
-    let c = std::ffi::CString::new(path.as_os_str().as_bytes()).ok()?;
-    // SAFETY: `stat` is plain data and statvfs only writes into it.
-    let mut stat: libc::statvfs = unsafe { std::mem::zeroed() };
-    // SAFETY: both pointers are valid for the duration of the call.
-    if unsafe { libc::statvfs(c.as_ptr(), &mut stat) } != 0 {
-        return None;
-    }
-    let used = stat.f_blocks.saturating_sub(stat.f_bfree) as f64;
-    let total = used + stat.f_bavail as f64;
-    (total > 0.0).then(|| (used * 100.0 / total).round() as u8)
 }
 
 #[cfg(test)]

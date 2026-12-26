@@ -1,11 +1,10 @@
 //! Calls to the `git` program, including the safe update of a deploy directory.
 
 use crate::config::{Credential, Strategy};
+use crate::sys;
 use crate::util::{self, Context, Result};
 use std::collections::BTreeSet;
 use std::fs;
-use std::os::unix::ffi::OsStrExt;
-use std::os::unix::fs::PermissionsExt;
 use std::path::{Path, PathBuf};
 use std::process::Command;
 use std::time::Duration;
@@ -19,7 +18,14 @@ fn command(dir: Option<&Path>, credential: Option<&Credential>) -> Command {
     if let Some(dir) = dir {
         cmd.arg("-C").arg(dir);
         // Deploy directories are often owned by another account.
-        config.push(("safe.directory", dir.display().to_string()));
+        let mut safe = dir.display().to_string();
+        if cfg!(windows) {
+            safe = safe.replace('\\', "/");
+        }
+        config.push(("safe.directory", safe));
+    }
+    if cfg!(windows) {
+        config.push(("core.longpaths", "true".into()));
     }
     if let Some(c) = credential {
         config.push(("credential.helper", String::new()));
@@ -86,6 +92,16 @@ pub fn remote_head(
         .map(|(sha, _)| sha.to_string()))
 }
 
+/// Creates a repository whose files keep the line endings of the commits.
+/// Git for Windows would otherwise write CRLF, which breaks shell scripts.
+fn init(dir: &Path) -> Result<()> {
+    run(Some(dir), None, &["init", "--quiet"])?;
+    if cfg!(windows) {
+        run(Some(dir), None, &["config", "core.autocrlf", "false"])?;
+    }
+    Ok(())
+}
+
 fn fetch(dir: &Path, repo: &str, git_ref: &str, credential: Option<&Credential>) -> Result<String> {
     run(
         Some(dir),
@@ -105,7 +121,7 @@ pub fn checkout(
 ) -> Result<String> {
     if !dir.join(".git").exists() {
         fs::create_dir_all(dir).context("creating workspace")?;
-        run(Some(dir), None, &["init", "--quiet"])?;
+        init(dir)?;
     }
     let head = fetch(dir, repo, git_ref, credential)?;
     let target = if sha.is_empty() {
@@ -126,7 +142,7 @@ fn paths(bytes: &[u8]) -> BTreeSet<PathBuf> {
     bytes
         .split(|&b| b == 0)
         .filter(|p| !p.is_empty())
-        .map(|p| PathBuf::from(std::ffi::OsStr::from_bytes(p)))
+        .map(sys::path_from_bytes)
         .collect()
 }
 
@@ -157,7 +173,7 @@ fn copy_entry(from: &Path, to: &Path) -> Result<()> {
     if meta.file_type().is_symlink() {
         let target = fs::read_link(from).context("reading link")?;
         let _ = fs::remove_file(to);
-        std::os::unix::fs::symlink(target, to).context(format!("restoring {}", to.display()))?;
+        sys::symlink(&target, to).context(format!("restoring {}", to.display()))?;
     } else if meta.is_file() {
         // Writing through the existing file keeps its inode, so single-file
         // bind mounts in containers keep seeing it.
@@ -166,8 +182,7 @@ fn copy_entry(from: &Path, to: &Path) -> Result<()> {
         }
         let data = fs::read(from).context(format!("reading {}", from.display()))?;
         fs::write(to, data).context(format!("writing {}", to.display()))?;
-        fs::set_permissions(to, fs::Permissions::from_mode(meta.permissions().mode()))
-            .context("restoring permissions")?;
+        fs::set_permissions(to, meta.permissions()).context("restoring permissions")?;
     }
     Ok(())
 }
@@ -261,7 +276,7 @@ pub fn sync(s: &Sync, log: &mut dyn FnMut(String)) -> Result<Vec<String>> {
         }
         fs::create_dir_all(dir).context("creating deploy directory")?;
         log(format!("cloning into {}", dir.display()));
-        run(Some(dir), None, &["init", "--quiet"])?;
+        init(dir)?;
         run(
             Some(dir),
             None,
@@ -369,7 +384,7 @@ pub fn sync(s: &Sync, log: &mut dyn FnMut(String)) -> Result<Vec<String>> {
                     if fs::symlink_metadata(&source).is_ok() {
                         copy_entry(&source, &saved.join("files").join(path))?;
                     } else {
-                        deleted.extend_from_slice(path.as_os_str().as_bytes());
+                        deleted.extend_from_slice(sys::path_bytes(path));
                         deleted.push(0);
                     }
                 }

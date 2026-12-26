@@ -6,11 +6,11 @@ use crate::config::{Pipeline, Step, Verify};
 use crate::git;
 use crate::junit;
 use crate::model::{Assignment, CommitInfo, Mode, Status, StepState, TestSummary};
+use crate::sys;
 use crate::util::{self, Context, Result};
 use std::collections::BTreeMap;
 use std::fs;
 use std::io::{BufRead, BufReader, Read, Write};
-use std::os::unix::process::CommandExt;
 use std::path::{Path, PathBuf};
 use std::process::{Command, Stdio};
 use std::sync::atomic::{AtomicBool, Ordering};
@@ -509,7 +509,7 @@ impl Runner<'_> {
     }
 
     fn command(&self, program: &str, cwd: &Path, extra: &BTreeMap<String, String>) -> Command {
-        let mut cmd = Command::new(program);
+        let mut cmd = Command::new(sys::interpreter(program));
         cmd.current_dir(cwd)
             .env_remove("TINYDEPLOY_TOKEN")
             .envs(&self.env)
@@ -520,16 +520,13 @@ impl Runner<'_> {
     /// Runs a command to completion, streaming its output into the log.
     fn stream(&mut self, cmd: &mut Command, limit: Option<u64>) -> std::result::Result<(), Stop> {
         let step_deadline = limit.map(|s| Instant::now() + Duration::from_secs(s.max(1)));
-        let mut child = cmd
-            .stdin(Stdio::null())
+        cmd.stdin(Stdio::null())
             .stdout(Stdio::piped())
-            .stderr(Stdio::piped())
-            .process_group(0)
-            .spawn()
-            .context(format!(
-                "cannot start {}",
-                cmd.get_program().to_string_lossy()
-            ))?;
+            .stderr(Stdio::piped());
+        let (mut child, tree) = sys::Tree::spawn(cmd).context(format!(
+            "cannot start {}",
+            cmd.get_program().to_string_lossy()
+        ))?;
         let out = self.log.pipe(child.stdout.take().expect("piped"));
         let err = self.log.pipe(child.stderr.take().expect("piped"));
         let mut stop = None;
@@ -542,14 +539,14 @@ impl Runner<'_> {
                 reason = Some(Stop::Timeout("step timeout reached".into()));
             }
             if let Some(reason) = reason {
-                util::kill_group(child.id(), libc::SIGTERM);
+                tree.terminate();
                 let asked = Instant::now();
                 while child.try_wait().context("waiting for command")?.is_none()
                     && asked.elapsed() < Duration::from_secs(5)
                 {
                     std::thread::sleep(Duration::from_millis(50));
                 }
-                util::kill_group(child.id(), libc::SIGKILL);
+                tree.kill();
                 stop = Some(reason);
                 break child.wait().context("waiting for command")?;
             }
@@ -563,7 +560,7 @@ impl Runner<'_> {
             std::thread::sleep(Duration::from_millis(20));
         }
         if !(out.is_finished() && err.is_finished()) {
-            util::kill_group(child.id(), libc::SIGKILL);
+            tree.kill();
         }
         if let Some(reason) = stop {
             return Err(reason);

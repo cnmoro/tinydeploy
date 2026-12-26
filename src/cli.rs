@@ -4,6 +4,7 @@ use crate::client;
 use crate::config::{self, Config};
 use crate::jenkins;
 use crate::server::{notify, provider};
+use crate::sys;
 use crate::util::{self, Context, Result};
 use crate::vault::{Role, Vault};
 use serde_json::{Value, json};
@@ -100,9 +101,9 @@ fn read_hidden(prompt: &str) -> Result<String> {
     if terminal {
         eprint!("{prompt}: ");
         std::io::stderr().flush().ok();
-        set_echo(false);
+        sys::set_echo(false);
         let read = stdin.lock().read_line(&mut value);
-        set_echo(true);
+        sys::set_echo(true);
         eprintln!();
         read.context("reading input")?;
     } else {
@@ -117,21 +118,6 @@ fn read_hidden(prompt: &str) -> Result<String> {
         Err("empty value".into())
     } else {
         Ok(value)
-    }
-}
-
-fn set_echo(on: bool) {
-    // SAFETY: termios is plain data; both calls only use the pointer passed in.
-    unsafe {
-        let mut term: libc::termios = std::mem::zeroed();
-        if libc::tcgetattr(0, &mut term) == 0 {
-            if on {
-                term.c_lflag |= libc::ECHO;
-            } else {
-                term.c_lflag &= !libc::ECHO;
-            }
-            libc::tcsetattr(0, libc::TCSANOW, &term);
-        }
     }
 }
 
@@ -431,7 +417,13 @@ pub fn backup(args: &Args) -> Result<()> {
     let target = args.need(1, "archive name, e.g. backup.tar.gz")?;
     let path = args.config_path();
     let server = config::load_server(&path)?;
-    let full = std::fs::canonicalize(&path).context("configuration path")?;
+    // Windows' canonical form (`\\?\C:\...`) is not understood by tar.
+    let full = if cfg!(windows) {
+        std::path::absolute(&path)
+    } else {
+        std::fs::canonicalize(&path)
+    }
+    .context("configuration path")?;
     let mut cmd = std::process::Command::new("tar");
     cmd.arg("czf").arg(target).arg("--exclude=*.lock");
     // Checkouts and temporary files are rebuilt by the agent when needed.
@@ -444,8 +436,7 @@ pub fn backup(args: &Args) -> Result<()> {
     for item in [&full, &server.jobs_dir, &server.data_dir] {
         cmd.arg(item);
     }
-    // SAFETY: umask only changes the permissions of files created from now on.
-    unsafe { libc::umask(0o077) };
+    sys::private_umask();
     if !cmd.status().context("running tar")?.success() {
         return Err("tar failed".into());
     }

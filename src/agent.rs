@@ -3,6 +3,7 @@
 use crate::client;
 use crate::exec::{self, Logger, Progress};
 use crate::model::{Assignment, PollRequest, PollResponse, Status, Update, UpdateResponse};
+use crate::sys;
 use crate::util::{self, Context, Result};
 use std::collections::HashMap;
 use std::fs;
@@ -58,7 +59,7 @@ impl Agent {
         loop {
             let request = PollRequest {
                 running: running.lock().unwrap().keys().cloned().collect(),
-                disk_percent: util::disk_percent(&agent.data),
+                disk_percent: sys::disk_percent(&agent.data),
                 version: env!("CARGO_PKG_VERSION").to_string(),
             };
             let error = match agent.post::<_, PollResponse>("/agent/poll", &request) {

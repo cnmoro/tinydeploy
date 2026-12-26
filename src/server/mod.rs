@@ -13,6 +13,7 @@ use crate::cron::Cron;
 use crate::http::{self, Request, Response};
 use crate::model::{JobState, Run};
 use crate::store::Store;
+use crate::sys;
 use crate::util::{self, Context, Result};
 use crate::vault::{Role, Vault};
 use std::collections::{BTreeMap, HashMap, HashSet};
@@ -308,7 +309,7 @@ impl App {
             }
         }
         // Like the agents' disks, reported once until there is room again.
-        let full = util::disk_percent(&config.server.data_dir).is_some_and(|p| p >= limit);
+        let full = sys::disk_percent(&config.server.data_dir).is_some_and(|p| p >= limit);
         if full
             != std::mem::replace(
                 &mut self.state.lock().unwrap().controller_disk_alerted,
@@ -367,10 +368,7 @@ pub fn run(config_path: PathBuf) -> Result<()> {
     let config = config::load(&config_path)?;
     let data = config.server.data_dir.clone();
     std::fs::create_dir_all(&data).context("creating data directory")?;
-    {
-        use std::os::unix::fs::PermissionsExt;
-        let _ = std::fs::set_permissions(&data, std::fs::Permissions::from_mode(0o700));
-    }
+    let _ = sys::set_mode(&data, 0o700);
     let _lock = util::FileLock::acquire(&data.join("server.lock"))?;
     let listener = TcpListener::bind(&config.server.listen)
         .context(format!("cannot listen on {}", config.server.listen))?;
