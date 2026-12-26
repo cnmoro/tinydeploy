@@ -198,8 +198,10 @@ mod imp {
             Ok((child, Tree(job)))
         }
 
-        /// Windows cannot ask a process tree to stop, so this waits for `kill`.
-        pub fn terminate(&self) {}
+        /// Windows cannot ask a process tree to stop, so this ends it at once.
+        pub fn terminate(&self) {
+            self.kill();
+        }
 
         pub fn kill(&self) {
             if !self.0.is_null() {

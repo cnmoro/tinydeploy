@@ -253,6 +253,11 @@ Default directory: `test` runs in the clean checkout; `steps` and `post` run in
 
 Globs: `*` matches inside one directory, `**` across directories, `?` one character.
 
+Agents run on Linux, macOS or Windows. On Windows, scripts are still `bash`
+scripts (from Git for Windows), so write paths with forward slashes
+(`C:/apps/shop`); call `powershell -Command ...` from inside a script when you
+need it. `deploy.dir` must be absolute in the agent's system.
+
 ### `verify`
 
 | Field | Default | Meaning |

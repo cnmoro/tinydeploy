@@ -3,8 +3,8 @@
 A small CI/CD server for teams that use Jenkins to do one thing: **when a branch
 changes, test it and deploy it on a server.**
 
-One static binary of about 4 MB is the controller, the agent, the web interface,
-the command line client and the Jenkins importer. No JVM, no database, no
+One binary of about 4 MB, for Linux, macOS and Windows, is the controller, the
+agent, the web interface, the command line client and the Jenkins importer. No JVM, no database, no
 plugins. An idle controller with 64 jobs loaded used about 3.5 MB of memory.
 
 - Git **webhooks** (GitLab and GitHub), registered for you through their APIs
@@ -68,25 +68,64 @@ and its result is delivered when the controller returns.
 
 ## Install
 
-Requirements on every machine that runs jobs: Linux, `git`, `bash` and, for
-container deployments, Docker with the Compose plugin. The controller needs `git`
-for polling. HTTPS uses the certificates of the system (`ca-certificates`).
+Download the binary for your system from the
+[latest release](https://github.com/cnmoro/tinydeploy/releases/latest):
 
-Binaries for x86_64 and arm64 are attached to the releases of this repository
-(published when a `v*` tag is pushed), or build one:
+| System | File |
+|---|---|
+| Linux x86_64 | `tinydeploy-linux-x86_64` |
+| Linux arm64 | `tinydeploy-linux-arm64` |
+| Linux armv7 (32-bit, e.g. Raspberry Pi OS) | `tinydeploy-linux-armv7` |
+| macOS, Apple silicon | `tinydeploy-macos-arm64` |
+| macOS, Intel | `tinydeploy-macos-x86_64` |
+| Windows x86_64 | `tinydeploy-windows-x86_64.exe` |
+| Windows arm64 | `tinydeploy-windows-arm64.exe` |
+
+The Linux binaries are static and run on any distribution. On Linux or macOS:
 
 ```sh
-# dynamically linked, for this machine
+file=tinydeploy-linux-x86_64     # the one from the table
+base=https://github.com/cnmoro/tinydeploy/releases/latest/download
+curl -fLO $base/$file -O $base/SHA256SUMS
+grep " $file\$" SHA256SUMS | sha256sum -c      # macOS: shasum -a 256 -c
+sudo install -m 755 $file /usr/local/bin/tinydeploy
+```
+
+On Windows, rename the file to `tinydeploy.exe` and put it in a folder on the
+`PATH`. The binaries are not signed, so Windows SmartScreen or macOS Gatekeeper
+may warn about a copy downloaded with a browser (on macOS:
+`xattr -d com.apple.quarantine FILE`).
+
+Requirements on every machine that runs jobs: `git`, `bash` and, for container
+deployments, Docker with the Compose plugin. The controller needs `git` for
+polling. HTTPS uses the certificates of the system.
+
+Controller and agents may run different systems.
+
+### Windows and macOS
+
+- On Windows, install [Git for Windows](https://git-scm.com/download/win). Steps
+  are `bash` scripts there too, run by the `bash` that comes with it.
+- Stopping a run on Windows ends its processes at once; on Linux and macOS they
+  receive `SIGTERM` five seconds before.
+- Windows has no Unix permissions: keep the data folder, which holds the
+  encryption key, somewhere only the service account and administrators can read.
+- `tinydeploy systemd` is for Linux. On macOS use launchd, and on Windows the
+  Task Scheduler or a service wrapper, to start `tinydeploy server` or
+  `tinydeploy agent` at boot.
+
+### Building from source
+
+Rust 1.89 or newer is required.
+
+```sh
 cargo build --release
 
-# static binary that runs on any Linux distribution
+# static Linux binary
 sudo apt install musl-tools
 rustup target add x86_64-unknown-linux-musl
 CC_x86_64_unknown_linux_musl=musl-gcc cargo build --release --target x86_64-unknown-linux-musl
-sudo install target/x86_64-unknown-linux-musl/release/tinydeploy /usr/local/bin/
 ```
-
-Rust 1.89 or newer is required.
 
 ## Quick start
 
@@ -128,8 +167,8 @@ only records the current commit, so adding a job never deploys by surprise.)
 
 ## Running in production
 
-Create a user for tinydeploy and give it what deployments need: the `docker`
-group and write access to the deploy directories.
+The steps below are for Linux. Create a user for tinydeploy and give it what
+deployments need: the `docker` group and write access to the deploy directories.
 
 ```sh
 sudo useradd --system --create-home --home-dir /var/lib/tinydeploy tinydeploy
@@ -306,7 +345,7 @@ not included.
 
 By design, there are no plugins, Jenkinsfile/Groovy, matrix or parallel stages,
 manual approval gates, artifact storage, LDAP/SSO, or built-in TLS. Git is the
-only source control, Linux the only platform, and there is one controller.
+only source control, and there is one controller.
 
 ## Development
 
@@ -314,6 +353,11 @@ only source control, Linux the only platform, and there is one controller.
 cargo test                 # unit tests and an end-to-end test of the binary
 cargo clippy --all-targets
 ```
+
+CI runs both on Linux, macOS and Windows, then builds every binary. To publish a
+release, raise `version` in `Cargo.toml`, run `cargo build` so that `Cargo.lock`
+follows, and push to `main`: the release `vX.Y.Z` is created with the binaries
+and their checksums. A push that keeps the version publishes nothing.
 
 The end-to-end test starts a server, a local and a remote agent, Git
 repositories and a fake ntfy server. It needs `git` and `bash`, not Docker.
@@ -325,5 +369,6 @@ repositories and a fake ntfy server. It needs `git` and `bash`, not Docker.
 | `src/agent.rs`, `src/exec.rs` | agent loop and job execution |
 | `src/git.rs` | Git calls and safe deploy directory updates |
 | `src/adaptive.rs` | adaptive polling rule |
+| `src/sys.rs` | everything that differs between operating systems |
 | `src/jenkins.rs` | importer |
 | `src/http.rs`, `src/store.rs`, `src/vault.rs` | HTTP server, state files, secrets |
