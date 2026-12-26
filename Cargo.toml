@@ -1,0 +1,29 @@
+[package]
+name = "tinydeploy"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.89"
+description = "Small CI/CD server and agent in one binary: test and deploy when a branch changes"
+repository = "https://github.com/cnmoro/tinydeploy"
+
+[dependencies]
+argon2 = "0.5"
+chacha20poly1305 = "0.10"
+getrandom = "0.2"
+hmac = "0.12"
+libc = "0.2.192"
+roxmltree = "0.21.3"
+serde = { version = "1.0.230", features = ["derive"] }
+serde_json = "1.0.157"
+serde_yaml_ng = "0.10.0"
+sha2 = "0.10"
+ureq = { version = "3", default-features = false, features = ["rustls", "platform-verifier"] }
+
+[profile.release]
+opt-level = "z"
+lto = true
+codegen-units = 1
+strip = true
+
+[dev-dependencies]
+serde_json = "1.0.157"

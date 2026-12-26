@@ -1,0 +1,29 @@
+# Tests, safe update of the deploy directory, shared Compose project.
+title: Shop - API
+project: shop
+repo: https://gitlab.example.com/shop/api.git
+branch: main
+credential: git
+watch:
+  - repo: https://gitlab.example.com/shop/common.git
+    env: COMMON_SHA
+locks: [shop-compose]
+timeout: 30m
+deploy:
+  dir: /srv/shop/api
+test:
+  - name: unit tests
+    run: docker build --target test --build-arg COMMON_SHA="$COMMON_SHA" .
+steps:
+  - name: build
+    cwd: ..
+    run: docker compose build --build-arg COMMON_SHA="$COMMON_SHA" api
+  - name: start
+    cwd: ..
+    run: docker compose up -d --no-deps api
+verify:
+  compose_dir: ..
+  services: [api]
+  wait: 15s
+  http:
+    - url: http://127.0.0.1:8080/health

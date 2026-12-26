@@ -1,0 +1,14 @@
+# The smallest useful job, on a remote agent.
+project: shop
+agent: web1
+repo: https://gitlab.example.com/shop/web.git
+credential: git
+deploy:
+  dir: /srv/shop/web
+steps:
+  - name: deploy
+    run: |
+      docker compose build
+      docker compose up -d
+verify:
+  compose_dir: .

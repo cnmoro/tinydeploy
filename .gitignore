@@ -1,0 +1,6 @@
+/target
+/dist
+/data
+/agent-data
+examples/data
+*.tar.gz

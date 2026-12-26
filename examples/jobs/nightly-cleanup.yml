@@ -1,0 +1,5 @@
+# A scheduled task.
+repo: https://gitlab.example.com/ops/scripts.git
+triggers: { webhook: false, poll: false, cron: "30 3 * * *" }
+steps:
+  - run: ./cleanup.sh

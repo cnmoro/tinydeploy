@@ -1,0 +1,41 @@
+# A complete controller configuration. See MANUAL.md, section 6.
+listen: 127.0.0.1:8420
+public_url: https://deploy.example.com
+data_dir: data
+jobs_dir: jobs
+
+local_agent: { name: local, slots: 2 }
+agents:
+  web1: { token: "secret:agent-web1", slots: 2 }
+
+credentials:
+  git: { username: oauth2, password: "secret:git-token" }
+
+providers:
+  gitlab:
+    type: gitlab
+    url: https://gitlab.example.com
+    token: secret:gitlab-api
+    webhook_secret: secret:hook-secret
+    commit_status: true
+    auto_hooks: true
+
+notifiers:
+  team:
+    type: ntfy
+    server: https://ntfy.sh
+    topic: secret:ntfy-topic
+    on: [failure, recovered, system]
+    remind_every: 12h
+notify: [team]
+
+projects:
+  shop:
+    env: { REGION: eu }
+
+defaults:
+  poll: 30m
+  adaptive_poll: true
+  poll_max: 4h
+  timeout: 1h
+  keep_runs: 30
